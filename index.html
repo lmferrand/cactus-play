@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=3">
 <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png?v=3">
 <link rel="manifest" href="manifest.webmanifest?v=3">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" crossorigin="anonymous">
 <style>
   :root{
     --glass:rgba(28,30,36,.62); --glass2:rgba(255,255,255,.08); --edge:rgba(255,255,255,.10);
@@ -132,6 +132,8 @@
   /* botones genéricos */
   .chip{background:var(--glass2);border:1px solid var(--edge);color:var(--text);border-radius:999px;padding:12px 18px;font-size:16px;font-weight:600;cursor:pointer}
   .chip.on{background:var(--accent);color:#000;border-color:transparent}
+  /* modo conducción: botones más grandes en las hojas */
+  body.driving .opt{padding:30px 14px;font-size:21px}
 
   /* ---------- hoja modal ---------- */
   .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:2000;padding:20px;
@@ -191,7 +193,7 @@
       <div id="map"></div>
       <div class="mapTop">
         <div class="search glass" data-act="maps">
-          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>¿A dónde vamos?
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span id="searchTxt">¿A dónde vamos?</span>
         </div>
         <div class="round glass" id="recenter" aria-label="Centrar">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></div>
@@ -240,9 +242,12 @@
 
 <div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js" crossorigin="anonymous"></script>
 <script>
 {
+const VERSION='6';               /* número de versión: se sube en cada publicación */
+const CACHE='cactus-play-v1';    /* mismo nombre que en sw.js */
+let updateReady=false,updCheckedAt=0;
 /* ---------- almacenamiento ---------- */
 const store={
   get(k,d){try{const v=localStorage.getItem('cp_'+k);return v?JSON.parse(v):d}catch(e){return d}},
@@ -286,7 +291,7 @@ function navUrl(dest,app=cfg.navApp){
 }
 
 /* ---------- GPS y velocímetro ---------- */
-let lastPos=null,coords=null,weatherAt=0,spdBuf=[],spdLast=null;
+let lastPos=null,coords=null,weatherAt=0,spdBuf=[],spdRaw=null,spdAt=0;
 const dirs=['N','NE','E','SE','S','SO','O','NO'];
 const MAXG=160;
 function setSpeed(v){
@@ -318,11 +323,18 @@ function startGPS(){
     }
     if(acc<=25&&(!lastPos||(p.timestamp-lastPos.timestamp)>=2000))lastPos=p;
     /* descarta saltos imposibles y suaviza con la mediana de las 3 últimas */
-    if(kmh!=null&&(kmh>220||(spdLast!=null&&Math.abs(kmh-spdLast)>60)))kmh=null;
+    const now=Date.now();
     if(kmh!=null){
+      const gap=(now-spdAt)/1000;
+      if(gap>6){spdBuf=[];spdRaw=null}       /* tras una pausa (túnel, otra app delante) se empieza de cero */
+      /* salto imposible respecto a la última lectura buena (un frenazo fuerte son unos 35 km/h por segundo) */
+      if(kmh>220||(spdRaw!=null&&Math.abs(kmh-spdRaw)>Math.max(45,gap*40)))kmh=null;
+    }
+    if(kmh!=null){
+      spdAt=now;spdRaw=kmh;
       spdBuf.push(kmh);if(spdBuf.length>3)spdBuf.shift();
       const med=[...spdBuf].sort((a,b)=>a-b)[Math.floor(spdBuf.length/2)];
-      spdLast=med;setSpeed(med<4?0:Math.round(med));
+      setSpeed(med<4?0:Math.round(med));updateDriving(med,now);
     }else if(acc>50){$('speed').textContent='--';$('arc').setAttribute('stroke-dasharray','0 100')}
     if(p.coords.heading!=null&&!isNaN(p.coords.heading)&&(p.coords.speed||0)>1)
       $('heading').textContent='Rumbo '+dirs[Math.round(p.coords.heading/45)%8];
@@ -338,6 +350,28 @@ function startGPS(){
 $('gpsBtn').onclick=startGPS;
 function showLimit(){$('limitSign').textContent=cfg.limit||'';$('limitSign').classList.toggle('show',cfg.limit>0)}
 showLimit();
+
+/* ---------- modo conducción: con el coche en marcha se bloquea lo que obliga a escribir ---------- */
+let driving=false,slowAt=0,passengerUntil=0;
+const locked=()=>driving&&Date.now()>passengerUntil;
+function lockUI(){$('searchTxt').textContent=locked()?'Destinos rápidos':'¿A dónde vamos?'}
+function setDriving(on){
+  if(driving===on)return;
+  driving=on;if(!on)passengerUntil=0;
+  document.body.classList.toggle('driving',on);
+  lockUI();renderFavs();
+  /* si arranca con una hoja de escribir abierta, se guarda lo escrito y se cierra */
+  if(on&&$('modal').classList.contains('show')&&$('sheet').querySelector('input:not([disabled]):not([type=file])')){keep();save();closeSheet()}
+}
+function updateDriving(kmh,now){
+  if(kmh>=10){slowAt=0;setDriving(true)}
+  else if(kmh<5&&driving){if(!slowAt)slowAt=now;else if(now-slowAt>=4000)setDriving(false)}
+}
+/* un minuto sin señal de velocidad: se da el coche por parado */
+setInterval(()=>{if(!driving)return;if(Date.now()-spdAt>60000)setDriving(false);else lockUI()},5000);
+function lockSheet(target){
+  openSheet('<h2>Coche en marcha</h2><p class="hint" style="font-size:18px">Los ajustes se bloquean mientras conduces y vuelven solos al detener el coche.</p><div style="margin-top:16px"><button class="btn ghost" data-do="passenger" data-arg="'+target+'">Soy acompañante</button></div>');
+}
 
 /* ---------- tiempo ---------- */
 const wcodes={0:'Despejado',1:'Casi despejado',2:'Nubes y claros',3:'Nublado',45:'Niebla',48:'Niebla',51:'Llovizna',53:'Llovizna',55:'Llovizna',61:'Lluvia débil',63:'Lluvia',65:'Lluvia fuerte',80:'Chubascos',81:'Chubascos',82:'Chubascos fuertes',95:'Tormenta'};
@@ -390,12 +424,16 @@ const svg=p=>'<svg viewBox="0 0 24 24">'+p+'</svg>';
 
 const doers={
   maps(){
-    let h='<h2>Navegar</h2><div class="row"><input id="destIn" placeholder="Dirección o lugar"><button class="btn" data-do="navTo">Ir</button></div>';
+    const lk=locked();   /* en marcha: sin teclado, solo destinos de un toque */
+    let h='<h2>'+(lk?'Destinos rápidos':'Navegar')+'</h2>';
+    if(!lk)h+='<div class="row"><input id="destIn" placeholder="Dirección o lugar"><button class="btn" data-do="navTo">Ir</button></div>';
     h+='<div class="opts"><button class="opt" data-do="home">Casa</button><button class="opt" data-do="fuel">Gasolineras</button><button class="opt" data-do="parking">Mi coche</button></div>';
     if(cfg.places.length)h+='<h3>Favoritos</h3><div class="opts">'+cfg.places.map(p=>`<a class="opt" href="${esc(navUrl(p.addr))}">${esc(p.name)}</a>`).join('')+'</div>';
     h+='<h3>Abrir app</h3><div class="opts"><a class="opt" href="maps://">Apple Mapas</a><a class="opt" href="comgooglemaps://">Google Maps</a><a class="opt" href="waze://">Waze</a></div>';
-    openSheet(h);setTimeout(()=>$('destIn')&&$('destIn').focus(),100);
+    if(lk)h+='<p class="hint" style="margin-top:18px">Con el coche en marcha, el teclado se bloquea. Para escribir una dirección, detén el coche.</p><button class="btn ghost" data-do="passenger" data-arg="maps">Soy acompañante</button>';
+    openSheet(h);if(!lk)setTimeout(()=>$('destIn')&&$('destIn').focus(),100);
   },
+  passenger(t){passengerUntil=Date.now()+10*60*1000;lockUI();renderFavs();if(t==='settings')openSettings();else doers.maps()},
   navTo(){const v=$('destIn').value.trim();if(v)go(navUrl(v))},
   home(){if(!cfg.home)return alertSheet('Pon primero la dirección de casa en Ajustes.');go(navUrl(cfg.home))},
   fuel(){go(cfg.navApp==='google'?'comgooglemaps://?q=gasolinera':cfg.navApp==='waze'?'waze://?q=gasolinera':'maps://?q=gasolinera')},
@@ -474,9 +512,11 @@ function renderFavs(){
   const p=cfg.places.map(x=>`<a class="pill glass" href="${esc(navUrl(x.addr))}"><i style="background:var(--blue)">${svg(ic.nav)}</i><div>${esc(x.name)}<small>Ruta</small></div></a>`);
   const c=cfg.contacts.map(x=>`<a class="pill glass" href="tel:${esc(x.tel.replace(/\s/g,''))}"><i style="background:var(--accent)">${svg('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>')}</i><div>${esc(x.name)}<small>Llamar</small></div></a>`);
   const home=cfg.home?[`<button class="pill glass" data-act2="home" style="border:1px solid var(--edge);font-family:inherit"><i style="background:#2a9d4e">${svg(ic.home)}</i><div>Casa<small>Ruta</small></div></button>`]:[];
-  const all=[...home,...p,...c];
+  /* aviso de versión nueva: no se muestra con el coche en marcha */
+  const upd=updateReady&&!locked()?[`<button class="pill glass" data-act2="update" style="border:1px solid var(--edge);font-family:inherit"><i style="background:var(--amber)">${svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>')}</i><div>Nueva versión<small>Toca para actualizar</small></div></button>`]:[];
+  const all=[...upd,...home,...p,...c];
   $('favs').innerHTML=all.length?all.join(''):`<button class="pill glass" data-act2="settings" style="border:1px solid var(--edge);font-family:inherit"><i style="background:var(--glass2)">${svg(ic.gear)}</i><div>Añadir favoritos<small>Casa, destinos y contactos</small></div></button>`;
-  $('favs').querySelectorAll('[data-act2]').forEach(b=>b.onclick=()=>doers[b.dataset.act2==='settings'?'settings':'home']());
+  $('favs').querySelectorAll('[data-act2]').forEach(b=>b.onclick=()=>doers[b.dataset.act2]());
 }
 renderFavs();
 
@@ -556,12 +596,24 @@ function spImport(code){
   try{const [client,refresh]=atob(code).split(':');if(!client||!refresh)return false;
     cfg.spClient=client;save();store.set('sp',{client,refresh,access:'',exp:0});return true}catch(e){return false}
 }
+let spRefreshing=null;
 async function spToken(){
   const t=store.get('sp',null);if(!t)return null;
   if(t.access&&Date.now()<t.exp-60000)return t.access;
+  /* una sola renovación a la vez: Spotify cambia el código de renovación en cada uso,
+     y dos renovaciones simultáneas con el mismo código desconectaban la cuenta */
+  if(!spRefreshing)spRefreshing=spRefresh(t).finally(()=>{spRefreshing=null});
+  return spRefreshing;
+}
+async function spRefresh(t){
   const r=await fetch(SP_AUTH+'/api/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
     body:new URLSearchParams({grant_type:'refresh_token',refresh_token:t.refresh,client_id:t.client})});
-  if(!r.ok){if(r.status===400)store.set('sp',null);return null}
+  if(!r.ok){
+    const cur=store.get('sp',null);
+    if(cur&&cur.refresh!==t.refresh)return cur.access||null;   /* ya se renovó por otro lado: vale el nuevo */
+    if(r.status===400)store.set('sp',null);
+    return null;
+  }
   const j=await r.json();
   t.access=j.access_token;t.exp=Date.now()+j.expires_in*1000;if(j.refresh_token)t.refresh=j.refresh_token;
   store.set('sp',t);return t.access;
@@ -657,6 +709,7 @@ function spPlayContext(uri){closeSheet();store.set('spLast',uri);spAction('play'
 applyIcons();
 spCallback().then(spPoll);
 function openSettings(){
+  if(locked())return lockSheet('settings');
   const sel=(k,opts)=>opts.map(([v,l])=>`<button class="chip ${cfg[k]===v?'on':''}" data-do="setOpt" data-arg="${k}:${v}">${l}</button>`).join(' ');
   let h='<h2>Ajustes</h2>';
   h+='<h3>Dirección de casa</h3><div class="row"><input id="homeIn" value="'+esc(cfg.home)+'" placeholder="Calle, número, ciudad"></div>';
@@ -679,8 +732,107 @@ function openSettings(){
       <label class="btn ghost" style="flex:none">Elegir imagen<input type="file" accept="image/*" data-icon="${k}"></label>
       ${cu?`<button class="btn del" data-do="rmIcon" data-arg="${k}">✕</button>`:''}</div>`}).join('');
   h+='<p class="hint">Elige una imagen de tus Fotos o Archivos, por ejemplo un logo guardado de la web oficial. Se coloca entera, sin recortarla ni cambiarla.</p>';
-  h+='<div style="margin-top:20px"><button class="btn" data-do="saveSettings">Guardar</button></div><p class="hint" style="margin-top:14px">Todo se guarda solo en este iPad.</p>';
+  h+='<h3>Copia de seguridad</h3><p class="hint">Tus datos se guardan solo en este iPad y se pierden si borras el icono de la app. Con una copia puedes recuperarlos.</p>';
+  h+='<div class="row"><button class="btn ghost" data-do="backup">Hacer copia</button></div>';
+  h+='<div class="row"><input id="bkIn" placeholder="Pega aquí una copia para restaurarla" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="btn ghost" data-do="restore">Restaurar</button></div>';
+  h+='<h3>Versión</h3><div class="row"><span class="hint" id="verTxt" style="flex:1;align-self:center;font-size:17px">Cactus Play, versión '+VERSION+'</span><button class="btn ghost" id="updBtn" data-do="update">Buscar actualización</button></div>';
+  h+='<div style="margin-top:20px"><button class="btn" data-do="saveSettings">Guardar</button></div>';
   openSheet(h);
+}
+
+/* ---------- copia de seguridad: un código de texto con casa, destinos, contactos y preferencias ---------- */
+const b64e=s=>{let t='';new TextEncoder().encode(s).forEach(x=>{t+=String.fromCharCode(x)});return btoa(t)};
+const b64d=s=>{const t=atob(s),b=new Uint8Array(t.length);for(let i=0;i<t.length;i++)b[i]=t.charCodeAt(i);return new TextDecoder().decode(b)};
+function makeBackup(){
+  return 'CP1:'+b64e(JSON.stringify({v:1,home:cfg.home,navApp:cfg.navApp,limit:cfg.limit,places:cfg.places,contacts:cfg.contacts,
+    night:document.body.classList.contains('night'),parking:store.get('parking',null)}));
+}
+/* lee una copia y se queda solo con campos conocidos y bien formados */
+function readBackup(code){
+  try{
+    code=String(code).replace(/\s+/g,'');
+    if(!code.startsWith('CP1:'))return null;
+    const d=JSON.parse(b64d(code.slice(4)));
+    if(!d||typeof d!=='object'||Array.isArray(d))return null;
+    const s=(v,n)=>typeof v==='string'?v.trim().slice(0,n):'';
+    const out={home:s(d.home,200),navApp:['apple','google','waze'].includes(d.navApp)?d.navApp:'apple',
+      limit:Math.max(0,Math.min(250,parseInt(d.limit)||0)),
+      places:(Array.isArray(d.places)?d.places:[]).slice(0,40).map(p=>({name:s(p&&p.name,60),addr:s(p&&p.addr,200)})).filter(p=>p.name&&p.addr),
+      contacts:(Array.isArray(d.contacts)?d.contacts:[]).slice(0,40).map(c=>({name:s(c&&c.name,60),tel:s(c&&c.tel,30).replace(/[^\d+*#() -]/g,'')})).filter(c=>c.name&&c.tel),
+      night:typeof d.night==='boolean'?d.night:null,parking:null};
+    const pk=d.parking;
+    if(pk&&typeof pk.lat==='number'&&typeof pk.lon==='number'&&Math.abs(pk.lat)<=90&&Math.abs(pk.lon)<=180)out.parking={lat:pk.lat,lon:pk.lon,when:s(pk.when,40)};
+    return out;
+  }catch(e){return null}
+}
+let pendingRestore=null;
+const plural=(n,one,many)=>n+' '+(n===1?one:many);
+function selectCode(){const r=document.createRange();r.selectNodeContents($('bkCode'));const s=getSelection();s.removeAllRanges();s.addRange(r);$('bkCopy').textContent='Seleccionado: toca Copiar'}
+doers.backup=()=>{
+  keep();save();
+  openSheet('<h2>Copia de seguridad</h2><p class="hint" style="font-size:17px">Este código guarda tu casa, destinos, contactos y preferencias. Guárdalo fuera del panel, por ejemplo en Notas o enviándotelo por WhatsApp.</p><div class="code" id="bkCode">'+esc(makeBackup())+'</div>'+
+    '<div class="row" style="margin-top:14px"><button class="btn" id="bkCopy" data-do="backupCopy">Copiar código</button>'+(navigator.share?'<button class="btn ghost" data-do="backupShare">Enviar o guardar…</button>':'')+'</div>'+
+    '<p class="hint">Para recuperarlo: Ajustes › Copia de seguridad, pega el código y toca Restaurar. Spotify y los iconos no van en la copia; Spotify se vuelve a conectar con un toque.</p>');
+};
+doers.backupCopy=()=>{
+  const t=$('bkCode').textContent,ok=()=>{$('bkCopy').textContent='Copiado ✓'};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok).catch(selectCode);else selectCode();
+};
+doers.backupShare=()=>{navigator.share({title:'Copia de Cactus Play',text:$('bkCode').textContent}).catch(()=>{})};
+doers.restore=()=>{
+  if(!$('bkIn').value.trim())return alertSheet('Pega primero el código de tu copia en el campo.');
+  const d=readBackup($('bkIn').value);
+  if(!d)return alertSheet('Ese código no es una copia de Cactus Play. Comprueba que lo has pegado entero.');
+  keep();save();pendingRestore=d;
+  const parts=[d.home?'tu casa':'ninguna casa',plural(d.places.length,'destino','destinos'),plural(d.contacts.length,'contacto','contactos')];
+  openSheet('<h2>Restaurar copia</h2><p class="hint" style="font-size:17px">La copia trae '+esc(parts[0]+', '+parts[1]+' y '+parts[2])+'. Sustituirá lo que tienes ahora en el panel.</p><div class="row" style="margin-top:16px"><button class="btn" data-do="restoreOk">Restaurar</button><button class="btn ghost" data-close>Cancelar</button></div>');
+};
+doers.restoreOk=()=>{
+  const d=pendingRestore;if(!d)return;pendingRestore=null;
+  cfg.home=d.home;cfg.navApp=d.navApp;cfg.limit=d.limit;cfg.places=d.places;cfg.contacts=d.contacts;save();
+  if(d.night!==null)setNight(d.night);
+  if(d.parking)store.set('parking',d.parking);
+  renderFavs();showLimit();alertSheet('Copia restaurada.');
+};
+
+/* ---------- versión y actualizaciones ---------- */
+/* pide la página publicada saltándose las copias guardadas (el service worker ignora ?nosw) */
+async function latestVersion(){
+  const r=await fetch('./?nosw='+Date.now(),{cache:'no-store'});
+  if(!r.ok)throw 0;
+  const html=await r.text(),m=html.match(/const VERSION='(\d+)'/);
+  if(!m)throw 0;
+  return {v:m[1],html};
+}
+async function applyUpdate(html){
+  try{
+    if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(reg)await reg.update().catch(()=>{})}
+    /* se guarda ya la página nueva para que la recarga la encuentre aunque la red vaya lenta */
+    if(window.caches){const c=await caches.open(CACHE);await c.put(new URL('./',location.href).href,new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8'}}))}
+  }catch(e){}
+  location.reload();
+}
+async function checkUpdate(manual){
+  updCheckedAt=Date.now();
+  try{
+    const {v,html}=await latestVersion();
+    if(parseInt(v)>parseInt(VERSION)){
+      if(manual)return applyUpdate(html);
+      updateReady=true;renderFavs();
+    }else if(manual)alertSheet('Ya tienes la última versión ('+VERSION+').');
+  }catch(e){
+    updCheckedAt=Date.now()-50*60*1000;   /* sin conexión: se reintenta en unos minutos */
+    if(manual)alertSheet('No he podido comprobarlo: parece que no hay conexión.');
+  }
+}
+doers.update=()=>{keep();save();if($('updBtn'))$('updBtn').textContent='Buscando…';checkUpdate(true)};
+
+/* ---------- sin cobertura: el service worker (sw.js) guarda la app en el dispositivo ---------- */
+const hosted=location.protocol==='https:'||location.hostname==='localhost';
+if(hosted&&'serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if(hosted){
+  setTimeout(()=>checkUpdate(false),8000);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-updCheckedAt>3600000)checkUpdate(false)});
 }
 
 /* arranca el GPS si ya estaba permitido */

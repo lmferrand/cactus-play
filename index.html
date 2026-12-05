@@ -249,6 +249,8 @@ const store={
   set(k,v){try{localStorage.setItem('cp_'+k,JSON.stringify(v))}catch(e){}}
 };
 const cfg=Object.assign({home:'',navApp:'apple',limit:0,contacts:[],places:[]},store.get('cfg',{}));
+/* Client ID de la app "Cactus Play" en Spotify for Developers (es público, no es secreto) */
+if(!cfg.spClient)cfg.spClient='26e416a3b9aa4b779d4d390171e37183';
 const save=()=>store.set('cfg',cfg);
 const $=id=>document.getElementById(id);
 const enc=encodeURIComponent;

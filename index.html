@@ -1,0 +1,653 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Cactus Play">
+<meta name="theme-color" content="#000000">
+<title>Cactus Play</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root{
+    --glass:rgba(28,30,36,.62); --glass2:rgba(255,255,255,.08); --edge:rgba(255,255,255,.10);
+    --text:#f5f6f8; --muted:rgba(235,238,245,.58); --accent:#4cc38a; --blue:#3b8cff; --red:#ff4d5e; --amber:#ffb340;
+    --r:28px; --dock:96px;
+  }
+  body.night{ --glass:rgba(10,11,14,.72); --text:#c7ccd4; --muted:rgba(200,205,215,.45); }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none;min-width:0}
+  html,body{margin:0;height:100%;color:var(--text);overflow:hidden;background:#000;
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display","Helvetica Neue",Arial,sans-serif}
+  /* fondo propio: degradados suaves */
+  .wall{position:fixed;inset:-10%;z-index:-1;filter:blur(40px) saturate(1.2);
+    background:
+      radial-gradient(40% 50% at 15% 20%,#1d4f6e 0%,transparent 70%),
+      radial-gradient(45% 55% at 85% 30%,#3a2a5c 0%,transparent 70%),
+      radial-gradient(50% 60% at 60% 95%,#0f4d3f 0%,transparent 70%),#05060a}
+  body.night .wall{opacity:.45}
+  body{padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+  .shell{display:grid;grid-template-columns:var(--dock) 1fr;gap:12px;height:100%}
+  .glass{background:var(--glass);border:1px solid var(--edge);border-radius:var(--r);
+    -webkit-backdrop-filter:blur(30px) saturate(1.6);backdrop-filter:blur(30px) saturate(1.6);
+    box-shadow:0 10px 40px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.06)}
+
+  /* ---------- dock lateral ---------- */
+  .dock{display:flex;flex-direction:column;align-items:center;padding:16px 0;gap:12px}
+  .dock .time{font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+  .dock .sig{font-size:11px;color:var(--muted);margin-top:-8px;margin-bottom:6px}
+  .dbtn{width:66px;height:66px;border-radius:20px;display:grid;place-items:center;border:0;cursor:pointer;
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 4px 14px rgba(0,0,0,.35);transition:transform .1s}
+  .dbtn:active{transform:scale(.9)}
+  .dbtn svg{width:34px;height:34px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .dock .spacer{flex:1}
+  .dbtn svg.fillico{width:38px;height:38px;fill:#fff;stroke:none}
+  .dbtn svg.fillico circle{fill:#1fa855}
+  .dbtn.custom{background:transparent!important;padding:0;overflow:hidden}
+  .dbtn img,.launcher span img{width:100%;height:100%;object-fit:contain;border-radius:inherit;display:block}
+  .launcher span.custom{background:transparent!important;overflow:hidden}
+  .iconRow{display:flex;align-items:center;gap:14px;margin-bottom:12px}
+  .iconPrev{width:56px;height:56px;border-radius:16px;overflow:hidden;flex:none;display:grid;place-items:center;background:var(--glass2)}
+  .iconPrev img{width:100%;height:100%;object-fit:cover}
+  .iconRow label{flex:1;font-size:17px;font-weight:600}
+  .iconRow input[type=file]{display:none}
+  .gridbtn{background:var(--glass2)!important}
+
+  /* ---------- panel principal ---------- */
+  .dash{display:grid;grid-template-columns:1.55fr 1fr;grid-template-rows:1fr 1fr;gap:12px;min-height:0}
+  .w{position:relative;overflow:hidden;padding:20px;display:flex;flex-direction:column}
+  .w h4{margin:0;font-size:14px;font-weight:600;color:var(--muted);letter-spacing:.2px}
+
+  /* mapa */
+  .map{grid-row:1/3;padding:0}
+  #map{position:absolute;inset:0;border-radius:var(--r);background:#11141a}
+  .leaflet-container{background:#11141a;font:inherit}
+  .leaflet-control-attribution{background:rgba(0,0,0,.5)!important;color:#999!important;font-size:9px!important}
+  .leaflet-control-attribution a{color:#bbb!important}
+  .me{width:22px;height:22px;border-radius:50%;background:var(--blue);border:4px solid #fff;box-shadow:0 0 0 8px rgba(59,140,255,.25)}
+  .mapTop{position:absolute;top:14px;left:14px;right:14px;z-index:500;display:flex;gap:10px}
+  .search{flex:1;display:flex;align-items:center;gap:10px;padding:0 18px;height:58px;border-radius:20px;font-size:19px;color:var(--muted);cursor:pointer}
+  .search svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2.4}
+  .round{width:58px;height:58px;border-radius:20px;display:grid;place-items:center;cursor:pointer}
+  .round svg{width:26px;height:26px;stroke:var(--text);fill:none;stroke-width:2.2;stroke-linecap:round}
+  .mapBot{position:absolute;bottom:14px;left:14px;right:14px;z-index:500;display:flex;gap:10px;overflow-x:auto}
+  .mapBot::-webkit-scrollbar{display:none}
+  .pill{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:12px 18px 12px 12px;border-radius:20px;font-size:17px;font-weight:600;color:var(--text);text-decoration:none}
+  .pill i{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-style:normal}
+  .pill i svg{width:18px;height:18px;stroke:#fff;fill:none;stroke-width:2.4}
+  .pill small{display:block;font-size:13px;color:var(--muted);font-weight:500}
+
+  /* velocímetro */
+  .speedW{align-items:center;justify-content:center}
+  .gauge{position:relative;width:100%;max-width:300px;aspect-ratio:1.45}
+  .gauge svg{width:100%;height:100%}
+  .gauge .read{position:absolute;inset:auto 0 6% 0;text-align:center}
+  .gauge .val{font-size:clamp(54px,7vw,84px);font-weight:700;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-2px}
+  .gauge .unit{font-size:14px;color:var(--muted);letter-spacing:1.5px}
+  .speedW.over .val{color:var(--red)}
+  .speedMeta{position:absolute;top:18px;left:20px;right:20px;display:flex;justify-content:space-between;font-size:14px;color:var(--muted);font-weight:600}
+  .limit{width:44px;height:44px;border-radius:50%;border:5px solid var(--red);background:#fff;color:#111;display:none;place-items:center;font-weight:800;font-size:15px}
+  .limit.show{display:grid}
+  .gpsBtn{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:2;white-space:nowrap}
+
+  /* música + tiempo */
+  .side2{display:grid;grid-template-rows:1fr auto;gap:12px;min-height:0}
+  .music{gap:14px}
+  .art{width:84px;height:84px;border-radius:16px;flex:none;display:grid;place-items:center;overflow:hidden;
+    background:linear-gradient(135deg,#1db954,#0b6b30);box-shadow:0 6px 20px rgba(0,0,0,.4)}
+  .art img{width:100%;height:100%;object-fit:cover}
+  .art svg{width:38px;height:38px;stroke:#fff;fill:none;stroke-width:2}
+  .mrow{display:flex;gap:14px;align-items:center}
+  .mtxt{flex:1;overflow:hidden}
+  .mtitle{font-size:20px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .msub{font-size:15px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .prog{height:5px;border-radius:3px;background:rgba(255,255,255,.14);overflow:hidden;margin-top:auto}
+  .prog div{height:100%;width:0;background:var(--text);border-radius:3px;transition:width 1s linear}
+  .times{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:5px;font-variant-numeric:tabular-nums}
+  .ctrls{display:flex;justify-content:center;align-items:center;gap:22px}
+  .cb{width:58px;height:58px;border-radius:50%;border:0;background:transparent;display:grid;place-items:center;cursor:pointer}
+  .cb:active{background:var(--glass2)}
+  .cb svg{width:30px;height:30px;fill:var(--text)}
+  .cb.big{width:70px;height:70px;background:var(--text)}
+  .cb.big svg{fill:#111;width:32px;height:32px}
+  .spConnect{display:none;margin-top:auto;align-self:center}
+  .music.off .prog,.music.off .times,.music.off .ctrls,.music.off #spLists{display:none}
+  .music.off .spConnect{display:block}
+  .plist{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:16px}
+  .plist button{background:none;border:0;color:var(--text);font:inherit;font-size:15px;font-weight:600;text-align:left;cursor:pointer;padding:0}
+  .plist img,.plist .ph{width:100%;aspect-ratio:1;border-radius:14px;object-fit:cover;display:block;margin-bottom:8px;background:var(--glass2)}
+  .plist span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .code{font-family:ui-monospace,Menlo,monospace;font-size:13px;word-break:break-all;background:rgba(0,0,0,.35);border-radius:12px;padding:12px;user-select:text;-webkit-user-select:text}
+  .wx{flex-direction:row;align-items:center;justify-content:space-between;padding:16px 20px}
+  .wx b{font-size:40px;font-weight:600;letter-spacing:-1px}
+  .wx .d{font-size:15px;color:var(--muted)}
+  .wx .t{font-size:17px;font-weight:600}
+
+  /* botones genéricos */
+  .chip{background:var(--glass2);border:1px solid var(--edge);color:var(--text);border-radius:999px;padding:12px 18px;font-size:16px;font-weight:600;cursor:pointer}
+  .chip.on{background:var(--accent);color:#000;border-color:transparent}
+
+  /* ---------- hoja modal ---------- */
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:2000;padding:20px;
+    -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+  .modal.show{display:flex}
+  .sheet{width:min(740px,100%);max-height:92vh;overflow:auto;padding:26px;border-radius:32px;background:rgba(30,32,38,.92)}
+  .sheet h2{margin:0 0 18px;font-size:28px;font-weight:700}
+  .sheet h3{margin:22px 0 10px;font-size:15px;color:var(--muted);font-weight:600}
+  .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+  .opt{background:var(--glass2);border:1px solid var(--edge);border-radius:20px;padding:22px 14px;text-align:center;font-size:18px;font-weight:600;color:var(--text);text-decoration:none;cursor:pointer;font-family:inherit}
+  .opt:active{transform:scale(.97)}
+  input{width:100%;background:rgba(0,0,0,.35);border:1px solid var(--edge);color:var(--text);border-radius:16px;padding:15px;font-size:18px;user-select:text;-webkit-user-select:text;font-family:inherit}
+  .row{display:flex;gap:10px;margin-bottom:10px}.row input{flex:1}
+  .btn{background:var(--accent);color:#000;border:0;border-radius:16px;padding:15px 22px;font-size:18px;font-weight:700;font-family:inherit}
+  .btn.ghost{background:var(--glass2);color:var(--text);border:1px solid var(--edge)}
+  .btn.del{background:transparent;color:var(--red);border:1px solid var(--edge);padding:15px}
+  .close{float:right}
+  .hint{color:var(--muted);font-size:15px;line-height:1.45}
+  .launcher{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:18px}
+  .launcher a,.launcher button{display:flex;flex-direction:column;align-items:center;gap:8px;color:var(--text);text-decoration:none;font-size:15px;font-weight:600;background:none;border:0;font-family:inherit;cursor:pointer}
+  .launcher span{width:76px;height:76px;border-radius:22px;display:grid;place-items:center;box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 4px 14px rgba(0,0,0,.35)}
+  .launcher svg{width:38px;height:38px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+  @media (orientation:portrait){
+    .shell{grid-template-columns:1fr;grid-template-rows:1fr auto}
+    .dock{flex-direction:row;padding:10px 16px;order:2}.dock .sig{display:none}
+    .dash{grid-template-columns:1fr 1fr;grid-template-rows:1.3fr 1fr}
+    .map{grid-row:auto;grid-column:1/3}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wall"></div>
+
+<div class="shell">
+  <!-- Dock -->
+  <nav class="dock glass">
+    <div class="time" id="dTime">--:--</div>
+    <div class="sig" id="dSig">GPS —</div>
+    <button class="dbtn" style="background:linear-gradient(160deg,#4fa3ff,#1f62e0)" data-act="maps" aria-label="Navegar">
+      <svg viewBox="0 0 24 24"><path d="M3 11l18-8-8 18-2-8z"/></svg></button>
+    <button class="dbtn" id="musicBtn" style="background:linear-gradient(160deg,#ff6b8a,#d6245a)" data-act="music" aria-label="Música">
+      <svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></button>
+    <button class="dbtn" style="background:linear-gradient(160deg,#5ee28f,#22a95a)" data-act="phone" aria-label="Llamar">
+      <svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg></button>
+    <button class="dbtn" id="waBtn" style="background:linear-gradient(160deg,#4be07a,#1fa855)" data-act="whats" aria-label="WhatsApp">
+      <svg viewBox="0 0 24 24" class="fillico"><path d="M12 3.5c4.7 0 8.5 3.4 8.5 7.6s-3.8 7.6-8.5 7.6c-1.1 0-2.2-.2-3.2-.5L4 20l1.3-3.8A7.3 7.3 0 0 1 3.5 11.1c0-4.2 3.8-7.6 8.5-7.6z" fill="#fff" stroke="none"/><circle cx="8.3" cy="11.2" r="1.3" fill="#1fa855" stroke="none"/><circle cx="12" cy="11.2" r="1.3" fill="#1fa855" stroke="none"/><circle cx="15.7" cy="11.2" r="1.3" fill="#1fa855" stroke="none"/></svg></button>
+    <div class="spacer"></div>
+    <button class="dbtn gridbtn" data-act="launcher" aria-label="Todas las apps">
+      <svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg></button>
+  </nav>
+
+  <!-- Panel -->
+  <main class="dash">
+    <section class="w map glass">
+      <div id="map"></div>
+      <div class="mapTop">
+        <div class="search glass" data-act="maps">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>¿A dónde vamos?
+        </div>
+        <div class="round glass" id="recenter" aria-label="Centrar">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></div>
+      </div>
+      <div class="mapBot" id="favs"></div>
+    </section>
+
+    <section class="w speedW glass" id="speedCard">
+      <div class="speedMeta"><span id="heading">—</span><span class="limit" id="limitSign">--</span></div>
+      <div class="gauge">
+        <svg viewBox="0 0 200 138" id="gaugeSvg">
+          <path d="M20 120 A80 80 0 1 1 180 120" stroke="rgba(255,255,255,.12)" stroke-width="12" fill="none" stroke-linecap="round"/>
+          <path id="arc" d="M20 120 A80 80 0 1 1 180 120" stroke="url(#g)" stroke-width="12" fill="none" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/>
+          <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#4cc38a"/><stop offset=".65" stop-color="#ffd23f"/><stop offset="1" stop-color="#ff4d5e"/></linearGradient></defs>
+        </svg>
+        <div class="read"><div class="val" id="speed">--</div><div class="unit">KM/H</div></div>
+      </div>
+      <button class="chip gpsBtn" id="gpsBtn">Activar GPS</button>
+    </section>
+
+    <div class="side2">
+      <section class="w music glass off" id="spW">
+        <div class="mrow">
+          <div class="art" id="spArt"><svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg></div>
+          <div class="mtxt"><div class="mtitle" id="spTitle">Spotify</div><div class="msub" id="spSub">Sin conectar</div></div>
+          <button class="chip" id="spLists">Listas</button>
+        </div>
+        <div>
+          <div class="prog"><div id="spBar"></div></div>
+          <div class="times"><span id="spPos">0:00</span><span id="spDur">0:00</span></div>
+        </div>
+        <div class="ctrls">
+          <button class="cb" id="spPrev" aria-label="Anterior"><svg viewBox="0 0 24 24"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg></button>
+          <button class="cb big" id="spPlay" aria-label="Reproducir"><svg viewBox="0 0 24 24" id="spPlayIco"><path d="M7 4v16l13-8z"/></svg></button>
+          <button class="cb" id="spNext" aria-label="Siguiente"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg></button>
+        </div>
+        <button class="chip on spConnect" id="spConnect">Conectar mi Spotify</button>
+      </section>
+      <section class="w wx glass">
+        <div><div class="t" id="wDesc">Tiempo</div><div class="d" id="dDate"></div></div>
+        <b id="wTemp">--°</b>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+/* ---------- almacenamiento ---------- */
+const store={
+  get(k,d){try{const v=localStorage.getItem('cp_'+k);return v?JSON.parse(v):d}catch(e){return d}},
+  set(k,v){try{localStorage.setItem('cp_'+k,JSON.stringify(v))}catch(e){}}
+};
+const cfg=Object.assign({home:'',navApp:'apple',limit:0,contacts:[],places:[]},store.get('cfg',{}));
+const save=()=>store.set('cfg',cfg);
+const $=id=>document.getElementById(id);
+const enc=encodeURIComponent;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const go=u=>{window.location.href=u};
+
+/* ---------- reloj ---------- */
+function tick(){
+  const d=new Date();
+  $('dTime').textContent=d.toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
+  $('dDate').textContent=d.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long'});
+}
+tick();setInterval(tick,1000);
+
+/* ---------- mapa en vivo ---------- */
+let map=null,meMarker=null,follow=true;
+function initMap(){
+  if(!window.L){$('map').innerHTML='<div class="hint" style="padding:90px 24px">Mapa no disponible sin conexión.</div>';return}
+  map=L.map('map',{zoomControl:false,attributionControl:true}).setView([28.4636,-16.2518],14);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{
+    maxZoom:19,subdomains:'abcd',attribution:'© OpenStreetMap © CARTO'}).addTo(map);
+  map.on('dragstart',()=>{follow=false});
+}
+initMap();
+$('recenter').onclick=()=>{follow=true;if(map&&coords)map.setView([coords.latitude,coords.longitude],16)};
+
+/* ---------- navegación ---------- */
+function navUrl(dest,app=cfg.navApp){
+  const q=enc(dest);
+  if(app==='google')return 'comgooglemaps://?daddr='+q+'&directionsmode=driving';
+  if(app==='waze')return 'waze://?q='+q+'&navigate=yes';
+  return 'maps://?daddr='+q+'&dirflg=d';
+}
+
+/* ---------- GPS y velocímetro ---------- */
+let lastPos=null,coords=null,weatherAt=0;
+const dirs=['N','NE','E','SE','S','SO','O','NO'];
+const MAXG=160;
+function setSpeed(v){
+  $('speed').textContent=v;
+  $('arc').setAttribute('stroke-dasharray',Math.min(v/MAXG,1)*100+' 100');
+  $('speedCard').classList.toggle('over',cfg.limit>0&&v>cfg.limit);
+}
+function dist(a,b){
+  const R=6371000,t=x=>x*Math.PI/180;
+  const dLat=t(b.latitude-a.latitude),dLon=t(b.longitude-a.longitude);
+  const h=Math.sin(dLat/2)**2+Math.cos(t(a.latitude))*Math.cos(t(b.latitude))*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+function startGPS(){
+  if(!('geolocation' in navigator)){$('gpsBtn').textContent='Sin GPS';return}
+  $('gpsBtn').textContent='Buscando…';
+  navigator.geolocation.watchPosition(p=>{
+    $('gpsBtn').style.display='none';
+    coords=p.coords;
+    $('dSig').textContent='GPS ±'+Math.round(p.coords.accuracy)+'m';
+    let kmh=null;
+    if(p.coords.speed!=null&&p.coords.speed>=0)kmh=p.coords.speed*3.6;
+    else if(lastPos){const dt=(p.timestamp-lastPos.timestamp)/1000;if(dt>0)kmh=dist(lastPos.coords,p.coords)/dt*3.6}
+    lastPos=p;
+    if(kmh!=null)setSpeed(kmh<3?0:Math.round(kmh));
+    if(p.coords.heading!=null&&!isNaN(p.coords.heading)&&(p.coords.speed||0)>1)
+      $('heading').textContent='Rumbo '+dirs[Math.round(p.coords.heading/45)%8];
+    if(map){
+      const ll=[p.coords.latitude,p.coords.longitude];
+      if(!meMarker){meMarker=L.marker(ll,{icon:L.divIcon({className:'',html:'<div class="me"></div>',iconSize:[22,22],iconAnchor:[11,11]})}).addTo(map);map.setView(ll,16)}
+      else{meMarker.setLatLng(ll);if(follow)map.panTo(ll,{animate:true})}
+    }
+    if(Date.now()-weatherAt>15*60*1000)loadWeather(p.coords.latitude,p.coords.longitude);
+  },e=>{$('gpsBtn').textContent=e.code===1?'GPS denegado':'Sin señal GPS'},
+  {enableHighAccuracy:true,maximumAge:1000,timeout:15000});
+}
+$('gpsBtn').onclick=startGPS;
+function showLimit(){$('limitSign').textContent=cfg.limit||'';$('limitSign').classList.toggle('show',cfg.limit>0)}
+showLimit();
+
+/* ---------- tiempo ---------- */
+const wcodes={0:'Despejado',1:'Casi despejado',2:'Nubes y claros',3:'Nublado',45:'Niebla',48:'Niebla',51:'Llovizna',53:'Llovizna',55:'Llovizna',61:'Lluvia débil',63:'Lluvia',65:'Lluvia fuerte',80:'Chubascos',81:'Chubascos',82:'Chubascos fuertes',95:'Tormenta'};
+async function loadWeather(lat,lon){
+  weatherAt=Date.now();
+  try{
+    const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}&current=temperature_2m,weather_code&timezone=auto`);
+    const j=await r.json();
+    $('wTemp').textContent=Math.round(j.current.temperature_2m)+'°';
+    $('wDesc').textContent=wcodes[j.current.weather_code]||'Tiempo';
+  }catch(e){$('wDesc').textContent='Tiempo no disponible'}
+}
+
+/* ---------- pantalla encendida y modo noche ---------- */
+let wakeLock=null;
+async function toggleWake(btn){
+  try{
+    if(wakeLock){await wakeLock.release();wakeLock=null;store.set('wake',false);return openLauncher()}
+    wakeLock=await navigator.wakeLock.request('screen');store.set('wake',true);
+    wakeLock.addEventListener('release',()=>{wakeLock=null});openLauncher();
+  }catch(e){alertSheet('Este iPad no deja mantener la pantalla encendida desde aquí. Ve a Ajustes › Pantalla y brillo › Bloqueo automático › Nunca.')}
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible'&&store.get('wake',false)&&navigator.wakeLock)
+    navigator.wakeLock.request('screen').then(l=>{wakeLock=l}).catch(()=>{});
+});
+function setNight(on){document.body.classList.toggle('night',on);store.set('night',on)}
+setNight(store.get('night',(()=>{const h=new Date().getHours();return h>=20||h<7})()));
+
+/* ---------- hojas ---------- */
+function openSheet(html){$('sheet').innerHTML='<button class="btn ghost close" data-close>Cerrar</button>'+html;$('modal').classList.add('show')}
+function closeSheet(){$('modal').classList.remove('show')}
+function alertSheet(t){openSheet('<h2>Aviso</h2><p class="hint" style="font-size:18px">'+esc(t)+'</p>')}
+$('modal').addEventListener('click',e=>{
+  if(e.target.id==='modal'||e.target.hasAttribute('data-close'))return closeSheet();
+  const b=e.target.closest('[data-do]');if(b)doers[b.dataset.do](b.dataset.arg);
+});
+
+const ic={
+  nav:'<path d="M3 11l18-8-8 18-2-8z"/>',home:'<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  fuel:'<path d="M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M14 9h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0V8l-3-3M7 8h4"/>',
+  park:'<path d="M9 18V6h4.5a3.5 3.5 0 0 1 0 7H9"/><rect x="3" y="3" width="18" height="18" rx="4"/>',
+  moon:'<path d="M20 14.5A8 8 0 1 1 9.5 4 6.5 6.5 0 0 0 20 14.5z"/>',sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4 12H2M22 12h-2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
+  bulb:'<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
+  sos:'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+  chat:'<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>'
+};
+const svg=p=>'<svg viewBox="0 0 24 24">'+p+'</svg>';
+
+const doers={
+  maps(){
+    let h='<h2>Navegar</h2><div class="row"><input id="destIn" placeholder="Dirección o lugar"><button class="btn" data-do="navTo">Ir</button></div>';
+    h+='<div class="opts"><button class="opt" data-do="home">Casa</button><button class="opt" data-do="fuel">Gasolineras</button><button class="opt" data-do="parking">Mi coche</button></div>';
+    if(cfg.places.length)h+='<h3>Favoritos</h3><div class="opts">'+cfg.places.map(p=>`<a class="opt" href="${esc(navUrl(p.addr))}">${esc(p.name)}</a>`).join('')+'</div>';
+    h+='<h3>Abrir app</h3><div class="opts"><a class="opt" href="maps://">Apple Mapas</a><a class="opt" href="comgooglemaps://">Google Maps</a><a class="opt" href="waze://">Waze</a></div>';
+    openSheet(h);setTimeout(()=>$('destIn')&&$('destIn').focus(),100);
+  },
+  navTo(){const v=$('destIn').value.trim();if(v)go(navUrl(v))},
+  home(){if(!cfg.home)return alertSheet('Pon primero la dirección de casa en Ajustes.');go(navUrl(cfg.home))},
+  fuel(){go(cfg.navApp==='google'?'comgooglemaps://?q=gasolinera':cfg.navApp==='waze'?'waze://?q=gasolinera':'maps://?q=gasolinera')},
+  music(){
+    openSheet('<h2>Música</h2><div class="opts"><a class="opt" href="spotify://">Spotify</a><a class="opt" href="music://">Apple Music</a><a class="opt" href="youtubemusic://">YouTube Music</a><a class="opt" href="amazonmusic://">Amazon Music</a><a class="opt" href="podcasts://">Podcasts</a></div>'+
+      '<p class="hint" style="margin-top:16px">Para pausar o pasar canción sin salir del panel: desliza desde la esquina superior derecha y usa el Centro de control.</p>');
+  },
+  phone(){
+    let h='<h2>Llamar</h2>';
+    h+=cfg.contacts.length?'<div class="opts">'+cfg.contacts.map(c=>`<a class="opt" href="tel:${esc(c.tel.replace(/\s/g,''))}">${esc(c.name)}</a>`).join('')+'</div>':'<p class="hint">Añade tus contactos favoritos en Ajustes.</p>';
+    h+='<h3>Otras</h3><div class="opts"><a class="opt" href="tel:112">112 Emergencias</a><a class="opt" href="facetime-audio://">FaceTime audio</a><a class="opt" href="whatsapp://">WhatsApp</a></div>';
+    openSheet(h);
+  },
+  parking(){
+    const s=store.get('parking',null);
+    let h='<h2>Mi coche</h2>';
+    if(s)h+=`<p class="hint" style="font-size:18px">Aparcado el ${esc(s.when)}</p><div class="opts"><a class="opt" href="maps://?daddr=${+s.lat},${+s.lon}&dirflg=w">Volver andando</a></div>`;
+    h+='<div class="opts" style="margin-top:12px"><button class="opt" data-do="saveParking">Guardar sitio actual</button></div>';
+    openSheet(h);
+  },
+  saveParking(){
+    const put=c=>{store.set('parking',{lat:c.latitude,lon:c.longitude,when:new Date().toLocaleString('es-ES',{weekday:'short',hour:'2-digit',minute:'2-digit'})});alertSheet('Sitio guardado.')};
+    if(coords)return put(coords);
+    navigator.geolocation&&navigator.geolocation.getCurrentPosition(p=>put(p.coords),()=>alertSheet('No pude obtener la ubicación.'),{enableHighAccuracy:true});
+  },
+  whats(){
+    const wc=cfg.contacts.filter(c=>waNum(c.tel));
+    let h='<h2>WhatsApp</h2>';
+    h+=wc.length?'<div class="opts">'+wc.map(c=>`<a class="opt" href="whatsapp://send?phone=${waNum(c.tel)}">${esc(c.name)}</a>`).join('')+'</div>'
+      :'<p class="hint">Añade contactos favoritos en Ajustes y aquí te aparecerá un botón para abrir su chat directamente.</p>';
+    h+='<h3>Abrir</h3><div class="opts"><a class="opt" href="whatsapp://">Todos los chats</a><a class="opt" href="sms:">Mensajes (SMS)</a></div>';
+    h+='<p class="hint" style="margin-top:16px">Los mensajes nuevos te salen como aviso encima del panel. Para verlos a la vez que el mapa, abre WhatsApp en Split View junto a Cactus Play.</p>';
+    openSheet(h);
+  },
+  spConnect(){spLogin()},
+  spLists(){spShowLists()},
+  spPlayList(uri){spPlayContext(uri)},
+  spDisconnect(){store.set('sp',null);spRender(null);keep();openSettings()},
+  spPaste(){keep();const v=($('spCode').value||'').trim();if(spImport(v)){closeSheet();spPoll()}else alertSheet('Ese código no es válido.')},
+  copyCode(){const t=$('linkCode').textContent;navigator.clipboard&&navigator.clipboard.writeText(t).then(()=>{$('copyBtn').textContent='Copiado ✓'}).catch(()=>{})},
+  launcher(){openLauncher()},
+  night(){setNight(!document.body.classList.contains('night'));openLauncher()},
+  wake(){toggleWake()},
+  settings(){openSettings()},
+  setOpt(a){keep();const[k,v]=a.split(':');cfg[k]=v;save();openSettings()},
+  addPlace(){keep();const n=$('pName').value.trim(),a=$('pAddr').value.trim();if(n&&a){cfg.places.push({name:n,addr:a});save();renderFavs()}openSettings()},
+  addContact(){keep();const n=$('cName').value.trim(),t=$('cTel').value.trim();if(n&&t){cfg.contacts.push({name:n,tel:t});save();renderFavs()}openSettings()},
+  del(a){keep();const[k,i]=a.split(':');cfg[k].splice(+i,1);save();renderFavs();openSettings()},
+  saveSettings(){keep();save();renderFavs();showLimit();closeSheet()}
+};
+document.querySelectorAll('[data-act]').forEach(el=>el.addEventListener('click',()=>doers[el.dataset.act]()));
+
+function openLauncher(){
+  const night=document.body.classList.contains('night'),wake=!!wakeLock;
+  const t=(bg,icon,label,attr,key)=>{
+    const tag=attr.startsWith('href')?'a':'button',cu=key&&store.get('icon_'+key,null);
+    return `<${tag} ${attr}>${cu?`<span class="custom"><img src="${esc(cu)}" alt=""></span>`:`<span style="background:${bg}">${svg(icon)}</span>`}${label}</${tag}>`;
+  };
+  openSheet('<h2>Apps</h2><div class="launcher">'+
+    t('linear-gradient(160deg,#4fa3ff,#1f62e0)',ic.nav,'Navegar','data-do="maps"')+
+    t('linear-gradient(160deg,#5fd27d,#2a9d4e)',ic.home,'Ir a casa','data-do="home"')+
+    t('linear-gradient(160deg,#ffb84d,#f08c00)',ic.fuel,'Gasolineras','data-do="fuel"')+
+    t('linear-gradient(160deg,#8d99ae,#495057)',ic.park,'Mi coche','data-do="parking"')+
+    t('linear-gradient(160deg,#4be07a,#1fa855)',ic.chat,'WhatsApp','data-do="whats"','wa')+
+    t('linear-gradient(160deg,#1db954,#0b6b30)','<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>','Mis listas','data-do="spLists"','sp')+
+    t('linear-gradient(160deg,#5ee2c9,#17a58a)',ic.chat,'Mensajes','href="sms:"')+
+    t('linear-gradient(160deg,#ff6b6b,#d62839)',ic.sos,'112','href="tel:112"')+
+    t(night?'linear-gradient(160deg,#ffd166,#f4a300)':'linear-gradient(160deg,#5b5f97,#2e3165)',night?ic.sun:ic.moon,night?'Modo día':'Modo noche','data-do="night"')+
+    t(wake?'linear-gradient(160deg,#5ee28f,#22a95a)':'linear-gradient(160deg,#6c757d,#343a40)',ic.bulb,wake?'Pantalla fija ✓':'Pantalla fija','data-do="wake"')+
+    t('linear-gradient(160deg,#9aa0a6,#5f6368)',ic.gear,'Ajustes','data-do="settings"')+
+  '</div>');
+}
+
+/* ---------- favoritos sobre el mapa ---------- */
+function renderFavs(){
+  const p=cfg.places.map(x=>`<a class="pill glass" href="${esc(navUrl(x.addr))}"><i style="background:var(--blue)">${svg(ic.nav)}</i><div>${esc(x.name)}<small>Ruta</small></div></a>`);
+  const c=cfg.contacts.map(x=>`<a class="pill glass" href="tel:${esc(x.tel.replace(/\s/g,''))}"><i style="background:var(--accent)">${svg('<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>')}</i><div>${esc(x.name)}<small>Llamar</small></div></a>`);
+  const home=cfg.home?[`<button class="pill glass" data-act2="home" style="border:1px solid var(--edge);font-family:inherit"><i style="background:#2a9d4e">${svg(ic.home)}</i><div>Casa<small>Ruta</small></div></button>`]:[];
+  const all=[...home,...p,...c];
+  $('favs').innerHTML=all.length?all.join(''):`<button class="pill glass" data-act2="settings" style="border:1px solid var(--edge);font-family:inherit"><i style="background:var(--glass2)">${svg(ic.gear)}</i><div>Añadir favoritos<small>Casa, destinos y contactos</small></div></button>`;
+  $('favs').querySelectorAll('[data-act2]').forEach(b=>b.onclick=()=>doers[b.dataset.act2==='settings'?'settings':'home']());
+}
+renderFavs();
+
+/* ---------- ajustes ---------- */
+function keep(){if($('homeIn')){cfg.home=$('homeIn').value.trim();cfg.limit=parseInt($('limitIn').value)||0}if($('spClient'))cfg.spClient=$('spClient').value.trim()}
+/* ---------- iconos personalizados (imagen que elige el usuario) ---------- */
+const WA_DEFAULT=$('waBtn').innerHTML,MU_DEFAULT=$('musicBtn').innerHTML;
+function spPlaceholder(){const cu=store.get('icon_sp',null);return cu?`<img src="${esc(cu)}" alt="">`:svg('<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>')}
+function applyIcons(){
+  const cu=store.get('icon_wa',null),b=$('waBtn');
+  b.classList.toggle('custom',!!cu);
+  b.innerHTML=cu?`<img src="${esc(cu)}" alt="">`:WA_DEFAULT;
+  const cs=store.get('icon_sp',null),m=$('musicBtn');
+  m.classList.toggle('custom',!!cs);
+  m.innerHTML=cs?`<img src="${esc(cs)}" alt="">`:MU_DEFAULT;
+  if(!(spState&&spState.item))$('spArt').innerHTML=spPlaceholder();
+}
+function loadIcon(file,key){
+  const r=new FileReader();
+  r.onload=()=>{
+    const im=new Image();
+    im.onload=()=>{
+      const S=192,c=document.createElement('canvas');c.width=c.height=S;
+      /* se encaja entera, sin recortar ni deformar, para no alterar logos oficiales */
+      const k=Math.min(S/im.width,S/im.height),w=im.width*k,h=im.height*k;
+      c.getContext('2d').drawImage(im,(S-w)/2,(S-h)/2,w,h);
+      store.set('icon_'+key,c.toDataURL('image/png'));applyIcons();keep();openSettings();
+    };
+    im.onerror=()=>alertSheet('No pude leer esa imagen.');
+    im.src=r.result;
+  };
+  r.readAsDataURL(file);
+}
+$('modal').addEventListener('change',e=>{const k=e.target.dataset&&e.target.dataset.icon;if(k&&e.target.files[0])loadIcon(e.target.files[0],k)});
+doers.rmIcon=k=>{store.set('icon_'+k,null);applyIcons();keep();openSettings()};
+
+function waNum(t){let n=String(t).replace(/[^\d+]/g,'');if(n.startsWith('+'))n=n.slice(1);else if(n.startsWith('00'))n=n.slice(2);else if(n.length===9)n='34'+n;return n.length>=10?n:''}
+
+/* ---------- Spotify (Web API con PKCE) ---------- */
+const SP_AUTH='https://accounts.spotify.com',SP_API='https://api.spotify.com/v1';
+const SP_SCOPES='user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private';
+const redirectUri=()=>location.origin+location.pathname;
+const b64url=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+async function spLogin(){
+  keep();save();
+  if(!cfg.spClient){openSettings();return}
+  const v=b64url(crypto.getRandomValues(new Uint8Array(48)));
+  const ch=b64url(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v)));
+  /* el state lleva client id y verificador por si el login vuelve en Safari y no en la app */
+  go(SP_AUTH+'/authorize?'+new URLSearchParams({client_id:cfg.spClient,response_type:'code',redirect_uri:redirectUri(),
+    code_challenge_method:'S256',code_challenge:ch,scope:SP_SCOPES,state:cfg.spClient+'.'+v}));
+}
+async function spCallback(){
+  const q=new URLSearchParams(location.search);
+  if(!q.get('code')&&!q.get('error'))return;
+  history.replaceState(null,'',location.pathname);
+  if(q.get('error'))return alertSheet('Spotify no dio permiso: '+q.get('error'));
+  const [client,verifier]=(q.get('state')||'').split('.');
+  try{
+    const r=await fetch(SP_AUTH+'/api/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+      body:new URLSearchParams({client_id:client,grant_type:'authorization_code',code:q.get('code'),redirect_uri:redirectUri(),code_verifier:verifier})});
+    const j=await r.json();
+    if(!j.access_token)throw j;
+    cfg.spClient=client;save();
+    const tok={client,access:j.access_token,refresh:j.refresh_token,exp:Date.now()+j.expires_in*1000};
+    const standalone=navigator.standalone||matchMedia('(display-mode: standalone)').matches;
+    if(!standalone&&/iPad|Macintosh/.test(navigator.userAgent)&&'ontouchend' in document){
+      /* estamos en Safari: se da un código para pegarlo en la app de la pantalla de inicio */
+      const code=btoa(client+':'+tok.refresh);
+      openSheet('<h2>Spotify conectado</h2><p class="hint" style="font-size:17px">Copia este código, abre Cactus Play desde la pantalla de inicio y pégalo en Ajustes › Spotify.</p><div class="code" id="linkCode">'+esc(code)+'</div><div style="margin-top:14px"><button class="btn" id="copyBtn" data-do="copyCode">Copiar código</button></div>');
+      return;
+    }
+    store.set('sp',tok);spPoll();
+  }catch(e){alertSheet('No se pudo conectar con Spotify. Revisa el Client ID y la Redirect URI.')}
+}
+function spImport(code){
+  try{const [client,refresh]=atob(code).split(':');if(!client||!refresh)return false;
+    cfg.spClient=client;save();store.set('sp',{client,refresh,access:'',exp:0});return true}catch(e){return false}
+}
+async function spToken(){
+  const t=store.get('sp',null);if(!t)return null;
+  if(t.access&&Date.now()<t.exp-60000)return t.access;
+  const r=await fetch(SP_AUTH+'/api/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({grant_type:'refresh_token',refresh_token:t.refresh,client_id:t.client})});
+  if(!r.ok){if(r.status===400)store.set('sp',null);return null}
+  const j=await r.json();
+  t.access=j.access_token;t.exp=Date.now()+j.expires_in*1000;if(j.refresh_token)t.refresh=j.refresh_token;
+  store.set('sp',t);return t.access;
+}
+async function sp(path,opt={}){
+  const a=await spToken();if(!a)throw 'auth';
+  const r=await fetch(SP_API+path,Object.assign({},opt,{headers:{Authorization:'Bearer '+a,'Content-Type':'application/json'}}));
+  if(r.status===204||r.status===202)return null;
+  const j=await r.json().catch(()=>null);
+  if(r.status===404)throw 'nodevice';
+  if(!r.ok)throw (j&&j.error&&j.error.reason)||r.status;
+  return j;
+}
+const mmss=ms=>{const s=Math.floor((ms||0)/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+let spState=null,spLastFetch=0;
+function spRender(st){
+  const w=$('spW');
+  if(!store.get('sp',null)){w.classList.add('off');$('spTitle').textContent='Spotify';$('spSub').textContent='Sin conectar';$('spArt').innerHTML=spPlaceholder();return}
+  w.classList.remove('off');
+  const it=st&&st.item;
+  if(!it){$('spArt').innerHTML=spPlaceholder();$('spTitle').textContent='Nada sonando';$('spSub').textContent='Elige una lista o abre Spotify';$('spBar').style.width='0';$('spPos').textContent='0:00';$('spDur').textContent='0:00';setPlayIco(false);return}
+  $('spTitle').textContent=it.name;
+  $('spSub').textContent=it.artists?it.artists.map(a=>a.name).join(', '):(it.show?it.show.name:'');
+  const imgs=(it.album&&it.album.images)||it.images||[];
+  const src=imgs.length?imgs[Math.min(1,imgs.length-1)].url:'';
+  const cur=$('spArt').querySelector('img');
+  if(src&&(!cur||cur.getAttribute('src')!==src)){const im=new Image();im.alt='';im.src=src;$('spArt').replaceChildren(im)}
+  $('spDur').textContent=mmss(it.duration_ms);
+  setPlayIco(st.is_playing);spProgress();
+}
+function spProgress(){
+  if(!spState||!spState.item)return;
+  const pos=Math.min(spState.progress_ms+(spState.is_playing?Date.now()-spLastFetch:0),spState.item.duration_ms);
+  $('spBar').style.width=(pos/spState.item.duration_ms*100)+'%';$('spPos').textContent=mmss(pos);
+}
+setInterval(spProgress,1000);
+function setPlayIco(p){$('spPlayIco').innerHTML=p?'<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>':'<path d="M7 4v16l13-8z"/>'}
+async function spPoll(){
+  if(!store.get('sp',null)){spRender(null);return}
+  try{spState=await sp('/me/player?additional_types=episode');spLastFetch=Date.now();spRender(spState)}
+  catch(e){if(e==='auth')spRender(null);else if(e==='nodevice'){spState=null;spRender(null)}}
+}
+setInterval(()=>{if(document.visibilityState==='visible')spPoll()},4000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')spPoll()});
+async function spAction(fn){
+  try{await fn()}
+  catch(e){
+    if(e==='NO_ACTIVE_DEVICE'||e==='nodevice'){
+      try{const d=await sp('/me/player/devices');const dev=d&&d.devices&&(d.devices.find(x=>/ipad/i.test(x.name))||d.devices[0]);
+        if(dev){await sp('/me/player',{method:'PUT',body:JSON.stringify({device_ids:[dev.id],play:true})});setTimeout(()=>spAction(fn),800);return}}catch(_){}
+      openSheet('<h2>Spotify dormido</h2><p class="hint" style="font-size:17px">Abre Spotify un momento para que se active y vuelve al panel.</p><div class="opts" style="margin-top:14px"><a class="opt" href="spotify://">Abrir Spotify</a></div>');
+    }else if(e==='PREMIUM_REQUIRED')alertSheet('Controlar la música desde fuera de la app requiere Spotify Premium.');
+    else if(e!=='auth')alertSheet('Spotify no respondió ('+e+').');
+  }
+  setTimeout(spPoll,500);
+}
+$('spPlay').onclick=()=>spAction(()=>sp('/me/player/'+(spState&&spState.is_playing?'pause':'play'),{method:'PUT'}).then(()=>{if(spState){spState.is_playing=!spState.is_playing;setPlayIco(spState.is_playing)}}));
+$('spNext').onclick=()=>spAction(()=>sp('/me/player/next',{method:'POST'}));
+$('spPrev').onclick=()=>spAction(()=>sp('/me/player/previous',{method:'POST'}));
+$('spLists').onclick=()=>spShowLists();
+$('spConnect').onclick=()=>spLogin();
+async function spShowLists(){
+  if(!store.get('sp',null))return spLogin();
+  openSheet('<h2>Mis listas</h2><p class="hint">Cargando…</p>');
+  try{
+    const j=await sp('/me/playlists?limit=50');
+    const items=(j&&j.items||[]).filter(Boolean);
+    openSheet('<h2>Mis listas</h2>'+(items.length?'<div class="plist">'+items.map(p=>{
+      const im=p.images&&p.images.length?p.images[p.images.length>1?1:0].url:'';
+      return `<button data-do="spPlayList" data-arg="${esc(p.uri)}">${im?`<img src="${esc(im)}" alt="">`:'<div class="ph"></div>'}<span>${esc(p.name)}</span></button>`}).join('')+'</div>':'<p class="hint">No encontré listas.</p>'));
+  }catch(e){alertSheet('No pude cargar tus listas ('+e+').')}
+}
+function spPlayContext(uri){closeSheet();spAction(()=>sp('/me/player/play',{method:'PUT',body:JSON.stringify({context_uri:uri})}))}
+applyIcons();
+spCallback().then(spPoll);
+function openSettings(){
+  const sel=(k,opts)=>opts.map(([v,l])=>`<button class="chip ${cfg[k]===v?'on':''}" data-do="setOpt" data-arg="${k}:${v}">${l}</button>`).join(' ');
+  let h='<h2>Ajustes</h2>';
+  h+='<h3>Dirección de casa</h3><div class="row"><input id="homeIn" value="'+esc(cfg.home)+'" placeholder="Calle, número, ciudad"></div>';
+  h+='<h3>App de navegación</h3>'+sel('navApp',[['apple','Apple Mapas'],['google','Google Maps'],['waze','Waze']]);
+  h+='<h3>Aviso de velocidad en km/h (0 = apagado)</h3><div class="row"><input id="limitIn" type="number" inputmode="numeric" value="'+(cfg.limit||0)+'"></div>';
+  h+='<h3>Destinos favoritos</h3>'+cfg.places.map((p,i)=>`<div class="row"><input value="${esc(p.name)}" disabled><input value="${esc(p.addr)}" disabled><button class="btn del" data-do="del" data-arg="places:${i}">✕</button></div>`).join('');
+  h+='<div class="row"><input id="pName" placeholder="Nombre"><input id="pAddr" placeholder="Dirección"><button class="btn" data-do="addPlace">+</button></div>';
+  h+='<h3>Contactos favoritos</h3>'+cfg.contacts.map((c,i)=>`<div class="row"><input value="${esc(c.name)}" disabled><input value="${esc(c.tel)}" disabled><button class="btn del" data-do="del" data-arg="contacts:${i}">✕</button></div>`).join('');
+  h+='<div class="row"><input id="cName" placeholder="Nombre"><input id="cTel" type="tel" placeholder="Teléfono"><button class="btn" data-do="addContact">+</button></div>';
+  h+='<h3>Spotify</h3>';
+  if(store.get('sp',null))h+='<div class="row"><span class="hint" style="flex:1;align-self:center;font-size:17px">Conectado ✓</span><button class="btn ghost" data-do="spDisconnect">Desconectar</button></div>';
+  else{
+    h+='<div class="row"><input id="spClient" value="'+esc(cfg.spClient||'')+'" placeholder="Client ID de tu app de Spotify"></div>';
+    h+='<p class="hint">En developer.spotify.com, en la Redirect URI de tu app, pon exactamente esto:</p><div class="code">'+esc(location.origin+location.pathname)+'</div>';
+    h+='<p class="hint" style="margin-top:12px">Si iniciaste sesión en Safari y te dio un código de enlace, pégalo aquí:</p><div class="row"><input id="spCode" placeholder="Código de enlace"><button class="btn ghost" data-do="spPaste">Usar</button></div>';
+  }
+  h+='<h3>Iconos de los botones</h3>'+[['wa','WhatsApp'],['sp','Spotify']].map(([k,l])=>{
+    const cu=store.get('icon_'+k,null);
+    return `<div class="iconRow"><div class="iconPrev">${cu?`<img src="${esc(cu)}" alt="">`:''}</div><label>${l}</label>
+      <label class="btn ghost" style="flex:none">Elegir imagen<input type="file" accept="image/*" data-icon="${k}"></label>
+      ${cu?`<button class="btn del" data-do="rmIcon" data-arg="${k}">✕</button>`:''}</div>`}).join('');
+  h+='<p class="hint">Elige una imagen de tus Fotos o Archivos, por ejemplo un logo guardado de la web oficial. Se coloca entera, sin recortarla ni cambiarla.</p>';
+  h+='<div style="margin-top:20px"><button class="btn" data-do="saveSettings">Guardar</button></div><p class="hint" style="margin-top:14px">Todo se guarda solo en este iPad.</p>';
+  openSheet(h);
+}
+
+/* arranca el GPS si ya estaba permitido */
+if(navigator.permissions)navigator.permissions.query({name:'geolocation'}).then(s=>{if(s.state==='granted')startGPS()}).catch(()=>{});
+}
+</script>
+</body>
+</html>

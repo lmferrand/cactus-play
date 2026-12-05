@@ -286,7 +286,7 @@ function navUrl(dest,app=cfg.navApp){
 }
 
 /* ---------- GPS y velocímetro ---------- */
-let lastPos=null,coords=null,weatherAt=0;
+let lastPos=null,coords=null,weatherAt=0,spdBuf=[],spdLast=null;
 const dirs=['N','NE','E','SE','S','SO','O','NO'];
 const MAXG=160;
 function setSpeed(v){
@@ -306,12 +306,24 @@ function startGPS(){
   navigator.geolocation.watchPosition(p=>{
     $('gpsBtn').style.display='none';
     coords=p.coords;
-    $('dSig').textContent='GPS ±'+Math.round(p.coords.accuracy)+'m';
+    const acc=p.coords.accuracy||999;
+    $('dSig').textContent=acc>50?'GPS débil':'GPS ±'+Math.round(acc)+'m';
     let kmh=null;
-    if(p.coords.speed!=null&&p.coords.speed>=0)kmh=p.coords.speed*3.6;
-    else if(lastPos){const dt=(p.timestamp-lastPos.timestamp)/1000;if(dt>0)kmh=dist(lastPos.coords,p.coords)/dt*3.6}
-    lastPos=p;
-    if(kmh!=null)setSpeed(kmh<3?0:Math.round(kmh));
+    if(p.coords.speed!=null&&p.coords.speed>=0&&acc<=50){
+      kmh=p.coords.speed*3.6;                       /* velocidad real que da el GPS */
+    }else if(lastPos&&acc<=25&&lastPos.coords.accuracy<=25){
+      /* sin velocidad del GPS: se calcula solo con posiciones precisas y separadas al menos 2 s */
+      const dt=(p.timestamp-lastPos.timestamp)/1000,d=dist(lastPos.coords,p.coords);
+      if(dt>=2)kmh=d<acc?0:d/dt*3.6;
+    }
+    if(acc<=25&&(!lastPos||(p.timestamp-lastPos.timestamp)>=2000))lastPos=p;
+    /* descarta saltos imposibles y suaviza con la mediana de las 3 últimas */
+    if(kmh!=null&&(kmh>220||(spdLast!=null&&Math.abs(kmh-spdLast)>60)))kmh=null;
+    if(kmh!=null){
+      spdBuf.push(kmh);if(spdBuf.length>3)spdBuf.shift();
+      const med=[...spdBuf].sort((a,b)=>a-b)[Math.floor(spdBuf.length/2)];
+      spdLast=med;setSpeed(med<4?0:Math.round(med));
+    }else if(acc>50){$('speed').textContent='--';$('arc').setAttribute('stroke-dasharray','0 100')}
     if(p.coords.heading!=null&&!isNaN(p.coords.heading)&&(p.coords.speed||0)>1)
       $('heading').textContent='Rumbo '+dirs[Math.round(p.coords.heading/45)%8];
     if(map){
@@ -560,7 +572,7 @@ async function sp(path,opt={}){
   if(r.status===204||r.status===202)return null;
   const j=await r.json().catch(()=>null);
   if(r.status===404)throw 'nodevice';
-  if(!r.ok)throw (j&&j.error&&j.error.reason)||r.status;
+  if(!r.ok)throw (j&&j.error&&(j.error.reason||j.error.message))||r.status;
   return j;
 }
 const mmss=ms=>{const s=Math.floor((ms||0)/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
@@ -594,21 +606,40 @@ async function spPoll(){
 }
 setInterval(()=>{if(document.visibilityState==='visible')spPoll()},4000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')spPoll()});
-async function spAction(fn){
-  try{await fn()}
-  catch(e){
-    if(e==='NO_ACTIVE_DEVICE'||e==='nodevice'){
-      try{const d=await sp('/me/player/devices');const dev=d&&d.devices&&(d.devices.find(x=>/ipad/i.test(x.name))||d.devices[0]);
-        if(dev){await sp('/me/player',{method:'PUT',body:JSON.stringify({device_ids:[dev.id],play:true})});setTimeout(()=>spAction(fn),800);return}}catch(_){}
-      openSheet('<h2>Spotify dormido</h2><p class="hint" style="font-size:17px">Abre Spotify un momento para que se active y vuelve al panel.</p><div class="opts" style="margin-top:14px"><a class="opt" href="spotify://">Abrir Spotify</a></div>');
-    }else if(e==='PREMIUM_REQUIRED')alertSheet('Controlar la música desde fuera de la app requiere Spotify Premium.');
-    else if(e!=='auth')alertSheet('Spotify no respondió ('+e+').');
-  }
-  setTimeout(spPoll,500);
+/* elige el dispositivo: el activo, si no el iPad, si no el primero que haya */
+async function spDevice(){
+  const d=await sp('/me/player/devices');const list=(d&&d.devices)||[];
+  return list.find(x=>x.is_active)||list.find(x=>/ipad/i.test(x.name)||x.type==='Tablet')||list[0]||null;
 }
-$('spPlay').onclick=()=>spAction(()=>sp('/me/player/'+(spState&&spState.is_playing?'pause':'play'),{method:'PUT'}).then(()=>{if(spState){spState.is_playing=!spState.is_playing;setPlayIco(spState.is_playing)}}));
-$('spNext').onclick=()=>spAction(()=>sp('/me/player/next',{method:'POST'}));
-$('spPrev').onclick=()=>spAction(()=>sp('/me/player/previous',{method:'POST'}));
+/* contexto para abrir en la app si está dormida: lo último que sonó o la última lista elegida */
+function spLastUri(){return (spState&&spState.context&&spState.context.uri)||(spState&&spState.item&&spState.item.uri)||store.get('spLast',null)}
+function spAsleep(uri){
+  uri=uri||spLastUri();
+  const deep=uri?uri:'spotify:';
+  openSheet('<h2>Spotify está dormido</h2><p class="hint" style="font-size:17px">El iPad para Spotify cuando no suena nada, y entonces el panel no lo encuentra. Ábrelo, dale a reproducir allí y vuelve al panel: mientras suene, los botones del panel funcionan.</p><div class="opts" style="margin-top:14px"><a class="opt" href="'+esc(deep)+'">'+(uri?'Abrir mi música en Spotify':'Abrir Spotify')+'</a></div>');
+}
+async function spAction(kind,body){
+  try{
+    let dev=null;
+    try{dev=await spDevice()}catch(e){if(e==='auth')throw e}
+    if(!dev&&kind!=='pause'){spAsleep(body&&body.context_uri);return}
+    const q=dev?'?device_id='+enc(dev.id):'';
+    if(kind==='play')await sp('/me/player/play'+q,{method:'PUT',body:body?JSON.stringify(body):undefined});
+    else if(kind==='pause')await sp('/me/player/pause'+q,{method:'PUT'});
+    else if(kind==='next')await sp('/me/player/next'+q,{method:'POST'});
+    else if(kind==='prev')await sp('/me/player/previous'+q,{method:'POST'});
+    if(spState&&(kind==='play'||kind==='pause')){spState.is_playing=kind==='play';setPlayIco(spState.is_playing)}
+  }catch(e){
+    if(e==='NO_ACTIVE_DEVICE'||e==='nodevice')spAsleep(body&&body.context_uri);
+    else if(e==='PREMIUM_REQUIRED')alertSheet('Controlar la música desde el panel requiere Spotify Premium.');
+    else if(e==='auth')alertSheet('La conexión con Spotify ha caducado. Vuelve a tocar "Conectar mi Spotify".');
+    else alertSheet('Spotify dio este error: '+e+'. Mándamelo y lo miro.');
+  }
+  setTimeout(spPoll,700);
+}
+$('spPlay').onclick=()=>spAction(spState&&spState.is_playing?'pause':'play');
+$('spNext').onclick=()=>spAction('next');
+$('spPrev').onclick=()=>spAction('prev');
 $('spLists').onclick=()=>spShowLists();
 $('spConnect').onclick=()=>spLogin();
 async function spShowLists(){
@@ -622,7 +653,7 @@ async function spShowLists(){
       return `<button data-do="spPlayList" data-arg="${esc(p.uri)}">${im?`<img src="${esc(im)}" alt="">`:'<div class="ph"></div>'}<span>${esc(p.name)}</span></button>`}).join('')+'</div>':'<p class="hint">No encontré listas.</p>'));
   }catch(e){alertSheet('No pude cargar tus listas ('+e+').')}
 }
-function spPlayContext(uri){closeSheet();spAction(()=>sp('/me/player/play',{method:'PUT',body:JSON.stringify({context_uri:uri})}))}
+function spPlayContext(uri){closeSheet();store.set('spLast',uri);spAction('play',{context_uri:uri})}
 applyIcons();
 spCallback().then(spPoll);
 function openSettings(){
